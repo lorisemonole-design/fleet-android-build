@@ -1,0 +1,82 @@
+name: Fleet Server
+on:
+  workflow_dispatch:
+jobs:
+  fleet:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+
+      - name: Setup ngrok first
+        run: |
+          curl -s https://ngrok-agent.s3.amazonaws.com/ngrok.asc | sudo tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null
+          echo "deb https://ngrok-agent.s3.amazonaws.com buster main" | sudo tee /etc/apt/sources.list.d/ngrok.list
+          sudo apt update && sudo apt install ngrok -y
+          ngrok config add-authtoken ${{ secrets.NGROK_TOKEN }}
+          ngrok http 8080 --domain=fatlike-unenergetic-tamiko.ngrok-free.dev --log=stdout &
+          sleep 10
+          echo "NGROK_URL=https://fatlike-unenergetic-tamiko.ngrok-free.dev" >> $GITHUB_ENV
+
+      - name: Start MySQL and Redis
+        run: |
+          docker run -d --name mysql \
+            -e MYSQL_ROOT_PASSWORD=fleet \
+            -e MYSQL_DATABASE=fleet \
+            -e MYSQL_USER=fleet \
+            -e MYSQL_PASSWORD=fleet \
+            mysql:8.0
+          docker run -d --name redis redis:7
+          sleep 30
+
+      - name: Prepare Fleet DB
+        run: |
+          docker run --rm --link mysql:mysql fleetdm/fleet:latest \
+            fleet prepare db \
+            --mysql_address=mysql:3306 \
+            --mysql_database=fleet \
+            --mysql_username=fleet \
+            --mysql_password=fleet
+
+      - name: Start Fleet
+        run: |
+          docker run -d --name fleet \
+            --link mysql:mysql \
+            --link redis:redis \
+            -p 8080:8080 \
+            fleetdm/fleet:latest \
+            fleet serve \
+            --mysql_address=mysql:3306 \
+            --mysql_database=fleet \
+            --mysql_username=fleet \
+            --mysql_password=fleet \
+            --redis_address=redis:6379 \
+            --server_tls=false \
+            --server_address=0.0.0.0:8080 \
+            --server_private_key=eO36aK20fBUClnppIKHQWaCtnL4DJCke3laqmZ/P398=
+          sleep 15
+
+      - name: Setup Fleet and Android Enterprise
+        run: |
+          for i in $(seq 1 30); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://fatlike-unenergetic-tamiko.ngrok-free.dev/healthz)
+            if [ "$STATUS" = "200" ]; then break; fi
+            sleep 5
+          done
+          curl -s -X POST https://fatlike-unenergetic-tamiko.ngrok-free.dev/api/v1/setup \
+            -H "Content-Type: application/json" \
+            -d '{"admin":{"admin":true,"email":"lorisemonole5@gmail.com","name":"Admin","password":"666...666Lmn","password_confirmation":"666...666Lmn"},"org_info":{"org_name":"Fleet MDM"},"server_url":"https://fatlike-unenergetic-tamiko.ngrok-free.dev"}' > /tmp/setup.json
+          curl -s -X POST https://fatlike-unenergetic-tamiko.ngrok-free.dev/api/v1/fleet/login \
+            -H "Content-Type: application/json" \
+            -d '{"email":"lorisemonole5@gmail.com","password":"666...666Lmn"}' > /tmp/login.json
+          TOKEN=$(cat /tmp/login.json | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+          echo "TOKEN=$TOKEN" >> $GITHUB_ENV
+          git clone --depth=1 https://github.com/fleetdm/fleet.git /tmp/fleet-src
+          cd /tmp/fleet-src
+          export FLEET_DEV_ANDROID_GOOGLE_SERVICE_CREDENTIALS='${{ secrets.GOOGLE_SERVICE_CREDENTIALS }}'
+          go run tools/android/android.go \
+            --command enterprises.webTokens.create \
+            --enterprise_id LC015o0fz1 2>&1 || true
+
+      - name: Keep alive
+        run: sleep 21600

@@ -8,7 +8,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v3
 
-      - name: Setup ngrok first
+      - name: Setup ngrok
         run: |
           curl -s https://ngrok-agent.s3.amazonaws.com/ngrok.asc | sudo tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null
           echo "deb https://ngrok-agent.s3.amazonaws.com buster main" | sudo tee /etc/apt/sources.list.d/ngrok.list
@@ -16,7 +16,6 @@ jobs:
           ngrok config add-authtoken ${{ secrets.NGROK_TOKEN }}
           ngrok http 8080 --domain=fatlike-unenergetic-tamiko.ngrok-free.dev --log=stdout &
           sleep 10
-          echo "NGROK_URL=https://fatlike-unenergetic-tamiko.ngrok-free.dev" >> $GITHUB_ENV
 
       - name: Start MySQL and Redis
         run: |
@@ -54,22 +53,25 @@ jobs:
             --server_tls=false \
             --server_address=0.0.0.0:8080 \
             --server_private_key=eO36aK20fBUClnppIKHQWaCtnL4DJCke3laqmZ/P398=
-          sleep 15
+          sleep 20
 
       - name: Setup Fleet and Android Enterprise
         run: |
-          for i in $(seq 1 30); do
+          for i in $(seq 1 60); do
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://fatlike-unenergetic-tamiko.ngrok-free.dev/healthz)
+            echo "Attempt $i: status=$STATUS"
             if [ "$STATUS" = "200" ]; then break; fi
             sleep 5
           done
           curl -s -X POST https://fatlike-unenergetic-tamiko.ngrok-free.dev/api/v1/setup \
             -H "Content-Type: application/json" \
-            -d '{"admin":{"admin":true,"email":"lorisemonole5@gmail.com","name":"Admin","password":"666...666Lmn","password_confirmation":"666...666Lmn"},"org_info":{"org_name":"Fleet MDM"},"server_url":"https://fatlike-unenergetic-tamiko.ngrok-free.dev"}' > /tmp/setup.json
-          curl -s -X POST https://fatlike-unenergetic-tamiko.ngrok-free.dev/api/v1/fleet/login \
+            -d '{"admin":{"admin":true,"email":"lorisemonole5@gmail.com","name":"Admin","password":"666...666Lmn","password_confirmation":"666...666Lmn"},"org_info":{"org_name":"Fleet MDM"},"server_url":"https://fatlike-unenergetic-tamiko.ngrok-free.dev"}'
+          sleep 5
+          LOGIN=$(curl -s -X POST https://fatlike-unenergetic-tamiko.ngrok-free.dev/api/v1/fleet/login \
             -H "Content-Type: application/json" \
-            -d '{"email":"lorisemonole5@gmail.com","password":"666...666Lmn"}' > /tmp/login.json
-          TOKEN=$(cat /tmp/login.json | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+            -d '{"email":"lorisemonole5@gmail.com","password":"666...666Lmn"}')
+          echo "Login response: $LOGIN"
+          TOKEN=$(echo "$LOGIN" | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
           echo "TOKEN=$TOKEN" >> $GITHUB_ENV
           git clone --depth=1 https://github.com/fleetdm/fleet.git /tmp/fleet-src
           cd /tmp/fleet-src
